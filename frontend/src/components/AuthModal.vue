@@ -1,144 +1,106 @@
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="visible" class="fixed inset-0 z-[100] flex items-center justify-center" @click.self="$emit('close')">
-        <div class="absolute inset-0 bg-black/40 backdrop-blur-sm"></div>
-        <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-8 animate-scale-in">
-          <!-- 关闭按钮 -->
-          <button @click="$emit('close')"
-            class="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-all">
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-
-          <!-- 标题 -->
-          <div class="text-center mb-8">
-            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center mx-auto mb-4 shadow-lg shadow-blue-500/20">
-              <span class="text-white text-lg font-bold">V</span>
-            </div>
-            <h2 class="text-2xl font-bold text-gray-900">
-              {{ mode === 'login' ? '欢迎回来' : '创建账号' }}
-            </h2>
-            <p class="text-sm text-gray-500 mt-1">
-              {{ mode === 'login' ? '登录后即可使用 AI 总结功能' : '注册免费账号，体验 AI 视频总结' }}
-            </p>
+      <div v-if="visible" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+        @click.self="close" @keydown.esc.prevent="close" @keydown.tab="trapFocus">
+        <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title"
+          class="relative w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
+          <button type="button" aria-label="关闭登录窗口" :disabled="busy"
+            class="absolute right-4 top-4 rounded-lg p-1 text-lg text-gray-600" @click="close">×</button>
+          <div class="mb-7 text-center">
+            <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-700 font-bold text-white">V</div>
+            <h2 id="auth-title" class="text-2xl font-bold text-gray-900">{{ mode === 'login' ? '欢迎回来' : '创建账号' }}</h2>
+            <p class="mt-1 text-sm text-gray-500">登录后按需分析视频或开通会员</p>
           </div>
-
-          <!-- 表单 -->
-          <form @submit.prevent="handleSubmit" class="space-y-5">
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-1.5">邮箱</label>
-              <div class="relative">
-                <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-                <input v-model="email" type="email" required placeholder="name@example.com"
-                  class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50/50 text-sm
-                         focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white
-                         outline-none transition-all duration-200 placeholder:text-gray-400" />
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-1.5">密码</label>
-              <div class="relative">
-                <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                <input v-model="password" type="password" required minlength="6" placeholder="至少 6 位密码"
-                  class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50/50 text-sm
-                         focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white
-                         outline-none transition-all duration-200 placeholder:text-gray-400" />
-              </div>
-            </div>
-
-            <!-- 错误提示 -->
-            <Transition name="error">
-              <p v-if="error"
-                class="flex items-center gap-2 text-sm text-red-500 bg-red-50 rounded-lg px-4 py-2.5">
-                <svg class="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                {{ error }}
-              </p>
-            </Transition>
-
-            <button type="submit" :disabled="loading"
-              class="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-medium text-sm
-                     hover:shadow-lg hover:shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed
-                     transition-all duration-200 active:scale-[0.98]">
-              <span class="flex items-center justify-center gap-2">
-                <svg v-if="loading" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                </svg>
-                {{ loading ? '处理中...' : (mode === 'login' ? '登录' : '注册') }}
-              </span>
+          <form class="space-y-4" @submit.prevent="submit">
+            <label class="block text-sm font-medium text-slate-700" for="auth-email">邮箱</label>
+            <input id="auth-email" ref="emailInput" v-model.trim="email" required type="email" autocomplete="username"
+              maxlength="254" :disabled="busy" placeholder="name@example.com"
+              class="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm focus:ring-2 focus:ring-blue-500" />
+            <label class="block text-sm font-medium text-slate-700" for="auth-password">密码</label>
+            <input id="auth-password" v-model="password" required type="password"
+              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :disabled="busy"
+              :minlength="mode === 'register' ? 12 : undefined" maxlength="72"
+              :placeholder="mode === 'register' ? '至少 12 个字符' : '输入你的密码'"
+              class="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 text-sm focus:ring-2 focus:ring-blue-500" />
+            <p v-if="error" role="alert" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{{ error }}</p>
+            <button type="submit" :disabled="busy"
+              class="w-full rounded-xl bg-blue-700 py-3 text-sm font-medium text-white disabled:bg-slate-400">
+              {{ busy ? '处理中…' : (mode === 'login' ? '登录' : '注册') }}
             </button>
           </form>
-
-          <div class="text-sm text-gray-500 text-center mt-6">
+          <div class="mt-5 text-center text-sm text-gray-600">
             {{ mode === 'login' ? '还没有账号？' : '已有账号？' }}
-            <button @click="mode = mode === 'login' ? 'register' : 'login'"
-              class="text-blue-600 hover:text-blue-700 font-medium transition-colors">
+            <button type="button" :disabled="busy" class="font-medium text-blue-700 underline" @click="switchMode">
               {{ mode === 'login' ? '去注册' : '去登录' }}
             </button>
           </div>
-        </div>
+        </section>
       </div>
     </Transition>
   </Teleport>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { login, register } from '../api/auth.js'
 
-const props = defineProps({
-  visible: Boolean,
-  initialMode: { type: String, default: 'login' },
-})
+const props = defineProps({ visible: Boolean, initialMode: { type: String, default: 'login' } })
 const emit = defineEmits(['close', 'success'])
-
-const mode = ref('login')
-const email = ref('')
-const password = ref('')
-const loading = ref(false)
-const error = ref('')
-
-watch(() => props.visible, (v) => {
-  if (v) {
+const mode = ref('login'), email = ref(''), password = ref(''), busy = ref(false), error = ref('')
+const dialog = ref(null), emailInput = ref(null)
+let before
+watch(() => props.visible, async show => {
+  if (show) {
+    before = document.activeElement
     mode.value = props.initialMode
-    email.value = ''
+    email.value = password.value = error.value = ''
+    await nextTick()
+    emailInput.value?.focus()
+  } else {
     password.value = ''
-    error.value = ''
+    before?.focus()
   }
 })
-
-async function handleSubmit() {
-  loading.value = true
+function close() { if (!busy.value) emit('close') }
+function switchMode() {
+  mode.value = mode.value === 'login' ? 'register' : 'login'
+  error.value = password.value = ''
+  emailInput.value?.focus()
+}
+function trapFocus(e) {
+  const nodes = Array.from(dialog.value?.querySelectorAll('input:not(:disabled), button:not(:disabled)') || [])
+  if (!nodes.length) { e.preventDefault(); return }
+  if (e.shiftKey && document.activeElement === nodes[0]) {
+    e.preventDefault()
+    nodes.at(-1).focus()
+  } else if (!e.shiftKey && document.activeElement === nodes.at(-1)) {
+    e.preventDefault()
+    nodes[0].focus()
+  }
+}
+async function submit() {
+  if (busy.value) return
+  if (new TextEncoder().encode(password.value).length > 72) {
+    error.value = '密码超出 72 字节（汉字占多个字节）。'
+    return
+  }
+  busy.value = true
   error.value = ''
   try {
-    const user = mode.value === 'login'
-      ? await login(email.value, password.value)
-      : await register(email.value, password.value)
-    emit('success', user)
+    const account = await (mode.value === 'login' ? login : register)(email.value, password.value)
+    emit('success', account)
     emit('close')
   } catch (err) {
-    error.value = err.response?.data?.detail || '操作失败'
+    error.value = err.message
   } finally {
-    loading.value = false
+    busy.value = false
+    password.value = ''
   }
 }
 </script>
 
 <style scoped>
-.modal-enter-active {
-  transition: all 0.3s ease-out;
-}
-.modal-leave-active {
-  transition: all 0.2s ease-in;
-}
-.modal-enter-from { opacity: 0; }
-.modal-enter-from > div:last-child { transform: scale(0.95); }
-.modal-leave-to { opacity: 0; }
-.modal-leave-to > div:last-child { transform: scale(0.95); }
-
-.error-enter-active { transition: all 0.3s ease-out; }
-.error-leave-active { transition: all 0.2s ease-in; }
-.error-enter-from { opacity: 0; transform: translateY(-8px); }
-.error-leave-to { opacity: 0; transform: translateY(-8px); }
+.modal-enter-active, .modal-leave-active { transition: opacity 0.2s ease; }
+.modal-enter-from, .modal-leave-to { opacity: 0; }
 </style>

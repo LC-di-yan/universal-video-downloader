@@ -16,7 +16,7 @@
         <div v-if="showSlogan" class="text-center mb-10">
           <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-50/80 border border-blue-100/50 text-blue-600 text-xs font-medium mb-6 animate-fade-in">
             <span class="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
-            支持 1800+ 平台
+            支持主流视频平台
           </div>
           <h1 class="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight mb-4">
             <span class="text-gray-900">AI 万能</span>
@@ -35,19 +35,21 @@
       ]">
         <div class="relative group">
           <div class="absolute -inset-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-500 rounded-2xl blur-xl opacity-20 group-hover:opacity-30 transition-opacity duration-500"></div>
-          <div class="relative flex items-center bg-white rounded-2xl shadow-lg shadow-gray-200/60 border border-gray-200/80 focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-100 transition-all duration-300">
+          <form class="relative flex items-center bg-white rounded-2xl shadow-lg shadow-gray-200/60 border border-gray-200/80 focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-100 transition-all duration-300" @submit.prevent="handleParse">
             <svg class="ml-5 w-5 h-5 text-gray-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
             <input
               v-model="url"
-              type="url"
+              type="text"
+              aria-label="视频链接或分享文本"
+              inputmode="url"
+              maxlength="2048"
               placeholder="粘贴视频链接，例如 https://www.bilibili.com/video/BV..."
               class="flex-1 px-4 py-4 bg-transparent text-sm text-gray-700 placeholder-gray-400 focus:outline-none"
-              @keyup.enter="handleParse"
             />
             <button
-              @click="handleParse"
+              type="submit"
               :disabled="loading"
               class="mr-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-sm font-medium
                      hover:shadow-lg hover:shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed
@@ -64,7 +66,7 @@
                 {{ loading ? '解析中...' : '解析' }}
               </span>
             </button>
-          </div>
+          </form>
         </div>
       </div>
     </div>
@@ -90,7 +92,7 @@ function extractUrl(text) {
 
 function handleParse() {
   const raw = url.value.trim()
-  if (!raw) return
+  if (!raw || props.loading) return
   const cleanUrl = extractUrl(raw)
   emit('parse', cleanUrl)
   if (cleanUrl !== raw) url.value = cleanUrl

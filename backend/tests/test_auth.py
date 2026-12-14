@@ -1,0 +1,77 @@
+from dataclasses import replace
+
+import pytest
+
+from config import Settings
+from main import create_app
+
+
+def test_rejects_missing_or_placeholder_secret():
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings("")
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings("a-random-placeholder-used-only-in-testing")
+
+
+def test_invalid_signup_returns_json_before_work(client):
+    res = client.post("/api/auth/register", json={"email": [], "password": "Valid test password"})
+    assert res.status_code == 400
+    assert res.json["code"] == "INVALID_FIELD"
+    assert res.json["request_id"] == res.headers["X-Request-ID"]
+    assert client.post("/api/auth/register", json={"email": "alice@example.test", "password": "密" * 26}).status_code == 400
+
+
+def test_cookie_session_requires_csrf_and_logout_revokes(client):
+    created = client.post("/api/auth/register", json={
+        "email": "Alice@Example.test", "password": "Unique test password", "session_mode": "cookie",
+    })
+    data = created.json["data"]
+    assert "token" not in data
+    assert data["user"]["email"] == "alice@example.test"
+    assert any("vid_session=" in c and "HttpOnly" in c for c in created.headers.getlist("Set-Cookie"))
+    assert client.get("/api/auth/me").json["data"]["id"] == data["user"]["id"]
+    assert client.post("/api/auth/logout", json={}).status_code == 403
+    cookie = client.get_cookie("vid_session", path="/api")
+    csrf = client.get_cookie("vid_csrf").value
+    assert client.post("/api/auth/logout", json={}, headers={"X-CSRF-Token": csrf}).status_code == 200
+    client.set_cookie("vid_session", cookie.value, path="/api")
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_anonymous_ai_is_denied_without_job_or_quota(client, svc):
+    for path in ("/api/summarize", "/api/chat"):
+        response = client.post(path, json={"url": "https://www.youtube.com/watch?v=fixture"})
+        assert response.status_code == 401
+        assert response.json["code"] == "LOGIN_REQUIRED"
+    assert not svc.jobs.jobs
+    with svc.db.connection() as conn:
+        assert not conn.execute("SELECT 1 FROM ai_reservations").fetchone()
+
+
+def test_bearer_logout_revokes_previous_token(client, account):
+    _, auth = account
+    assert client.get("/api/auth/me", headers=auth).status_code == 200
+    assert client.post("/api/auth/logout", headers=auth).status_code == 200
+    assert client.get("/api/auth/me", headers=auth).status_code == 401
+
+
+def test_account_limit_applies_before_repeated_bcrypt(client):
+    request = {"email": "not-registered@test.example", "password": "Valid test password"}
+    assert all(client.post("/api/auth/login", json=request).status_code == 401 for _ in range(5))
+    res = client.post("/api/auth/login", json=request)
+    assert res.status_code == 429
+    assert res.headers["Retry-After"] == "300"
+
+
+def test_cors_allowlist_does_not_reflect_other_origins(settings):
+    app = create_app(replace(settings, cors_origins=("https://app.example.com",)))
+    try:
+        client = app.test_client()
+        assert client.get("/api/health", headers={"Origin": "https://app.example.com"}).headers[
+            "Access-Control-Allow-Origin"
+        ] == "https://app.example.com"
+        assert "Access-Control-Allow-Origin" not in client.get(
+            "/api/health", headers={"Origin": "https://other.example.org"}
+        ).headers
+    finally:
+        app.extensions["services"].close()

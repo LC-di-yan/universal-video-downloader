@@ -146,3 +146,21 @@
 
 /* Selection */
 ::selection { background: rgba(37, 99, 235, 0.15); color: #1e40af; }
+
+.prose { color: #334155; line-height: 1.7; overflow-wrap: anywhere; }
+.prose :is(h1, h2, h3, h4, h5) { color: #0f172a; font-weight: 650; margin: 0.9rem 0 0.35rem; }
+.prose :is(p, ul, ol, pre, table, blockquote) { margin: 0.6rem 0; }
+.prose ul { list-style: disc; padding-inline-start: 1.3rem; }
+.prose ol { list-style: decimal; padding-inline-start: 1.3rem; }
+.prose a { color: #1d4ed8; text-decoration: underline; }
+.prose pre { padding: 0.6rem; background: #f1f5f9; overflow-x: auto; }
+.prose blockquote { border-inline-start: 0.2rem solid #cbd5e1; padding-inline-start: 0.6rem; }
+.prose :is(td, th) { border: 1px solid #e2e8f0; padding: 0.2rem 0.45rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

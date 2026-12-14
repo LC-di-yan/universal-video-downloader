@@ -1,52 +1,18 @@
-import axios from 'axios'
+import http from './http.js'
 
-const TOKEN_KEY = 'auth_token'
-const USER_KEY = 'auth_user'
-
-axios.interceptors.request.use(config => {
-  const token = localStorage.getItem(TOKEN_KEY)
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
-  }
-  return config
-})
-
-export function isLoggedIn() {
-  return !!localStorage.getItem(TOKEN_KEY)
+async function authenticate(path, email, password) {
+  const res = await http.post(path, { email, password, session_mode: 'cookie' }, { silentAuth: true })
+  return res.data.data.user
 }
 
-export function getSavedUser() {
-  const data = localStorage.getItem(USER_KEY)
-  return data ? JSON.parse(data) : null
+export const login = (email, password) => authenticate('/api/auth/login', email, password)
+export const register = (email, password) => authenticate('/api/auth/register', email, password)
+
+export async function fetchMe({ signal, silentAuth = false } = {}) {
+  const res = await http.get('/api/auth/me', { signal, silentAuth })
+  return res.data.data
 }
 
-export function saveAuth(token, user) {
-  localStorage.setItem(TOKEN_KEY, token)
-  localStorage.setItem(USER_KEY, JSON.stringify(user))
-}
-
-export async function register(email, password) {
-  const res = await axios.post('/api/auth/register', { email, password })
-  const { token, user } = res.data.data
-  saveAuth(token, user)
-  return user
-}
-
-export async function login(email, password) {
-  const res = await axios.post('/api/auth/login', { email, password })
-  const { token, user } = res.data.data
-  saveAuth(token, user)
-  return user
-}
-
-export async function fetchMe() {
-  const res = await axios.get('/api/auth/me')
-  const user = res.data.data
-  localStorage.setItem(USER_KEY, JSON.stringify(user))
-  return user
-}
-
-export function logout() {
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
+export async function logout() {
+  await http.post('/api/auth/logout', {})
 }

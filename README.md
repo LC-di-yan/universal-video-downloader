@@ -1,245 +1,48 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/VidDownAI-万能视频下载总结器-7c3aed?style=for-the-badge&logo=github">
-    <img alt="VidDownAI" src="https://img.shields.io/badge/VidDownAI-万能视频下载总结器-2563eb?style=for-the-badge&logo=github">
-  </picture>
-</p>
+# VidDownAI · 视频下载与 AI 分析
 
-<p align="center">
-  <a href="#-功能特性">功能</a> ·
-  <a href="#-快速开始">快速开始</a> ·
-  <a href="#-安装指南">安装</a> ·
-  <a href="#-使用指南">使用</a> ·
-  <a href="#-配置">配置</a> ·
-  <a href="#-常见问题">FAQ</a>
-</p>
+使用 Vue 3、Vite、Flask 和 SQLite。支持解析已获授权的公开媒体、按画质下载，以及对字幕生成摘要、思维导图和问答。服务不会绕过登录、DRM 或平台访问限制；平台及画质的可用性取决于上游。
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Vue_3-4FC08D?logo=vuedotgithub&logoColor=white" alt="Vue 3">
-  <img src="https://img.shields.io/badge/Flask-000000?logo=flask&logoColor=white" alt="Flask">
-  <img src="https://img.shields.io/badge/yt--dlp-1800+-blue" alt="yt-dlp 1800+">
-  <img src="https://img.shields.io/badge/DeepSeek-AI-8b5cf6" alt="DeepSeek AI">
-  <img src="https://img.shields.io/badge/Stripe-Payments-6366f1?logo=stripe&logoColor=white" alt="Stripe">
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License">
-</p>
+| 功能 | 当前行为 |
+|---|---|
+| 解析与下载 | 无需登录。默认允许 YouTube、B 站、抖音和 Vimeo 的公开链接，可缩减域名；不同平台的字幕、音轨、直链能力不同。 |
+| AI 分析 | 登录后手动发起，解析不扣额度。免费用户默认按 UTC 每天共 3 次摘要或问答。有效结果才结算；摘要成功而导图失败仍计一次。 |
+| 字幕与转写 | 展示带时间点的字幕。未提供 SRT/VTT/TXT 导出或离线转写。经部署方启用及用户同意后，才会将无字幕视频的部分音频送往 OpenAI Whisper。 |
+| 会员 | Stripe 一次性购买一个日历月（¥9.90），非订阅、不会自动扣款；会员不设每日次数上限，但仍有并发及供应商用量上限。 |
 
----
+## 本机快速开始
 
-<p align="center">
-  <b>VidDownAI</b> 是一个全栈视频下载与 AI 总结工具。<br>
-  支持 <b>1800+</b> 平台视频解析下载，集成 DeepSeek AI 智能总结、思维导图、AI 问答。
-</p>
+要求 Python **3.12**、Node.js **24**（支持 22.12+ 的 22 系列）、npm；安装 FFmpeg 和 ffprobe 后可合并分离音视频并使用可选 ASR。部分 yt-dlp 解析器也需要可执行的 Node.js。
 
----
+以 PowerShell 为例，后端终端：
 
-## ✨ 功能特性
-
-| 功能 | 说明 | 免费 |
-|------|------|:----:|
-| 🎬 **视频解析下载** | YouTube、B站、抖音等 1800+ 平台，选择清晰度一键下载 | ✅ |
-| 🧠 **AI 总结摘要** | DeepSeek 自动分析字幕，生成结构化视频总结（概述、大纲、要点） | 每日 3 次 |
-| 🗺️ **思维导图** | AI 自动提取知识结构，生成可交互的 SVG 思维导图 | 每日 3 次 |
-| 💬 **AI 问答** | 基于视频内容对话，追问细节、深入理解 | 每日 3 次 |
-| 📝 **字幕导出** | 提取并导出 SRT/VTT/TXT 格式字幕 | 每日 3 次 |
-| 🌟 **VIP 会员** | 无限次 AI 功能，¥9.90/月 | — |
-
-> 视频解析下载无需登录，AI 功能需要注册账号（免费）。
-
----
-
-## 🚀 快速开始
-
-```bash
-# 后端
+```powershell
 cd backend
-source venv/Scripts/activate   # Windows: venv\Scripts\activate
-cp .env.example .env           # 配置 API Key（见下方）
-python main.py                 # → http://localhost:8000
+python -m venv .venv
+.\.venv\Scripts\python -m pip install --require-hashes -r requirements.txt
+Copy-Item .env.example .env
+# 生成一个只在本机使用的值，并手动填入 .env 的 JWT_SECRET；不要粘贴到聊天或提交。
+.\.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(48))"
+.\.venv\Scripts\python main.py
+```
 
-# 前端（新终端）
+前端终端：
+
+```powershell
 cd frontend
-npm install
-npm run dev                    # → http://localhost:5173
+npm ci
+npm run dev
 ```
 
-浏览器打开 **http://localhost:5173** → 粘贴视频链接 → 解析下载 / AI 总结。
+访问 [本机前端](http://localhost:5173)。Vite 将 `/api` 同源代理至 `127.0.0.1:8000`；生产请使用同源代理而不是 Vite 开发服务器。macOS/Linux 虚拟环境 Python 为 `.venv/bin/python`，使用 `cp` 复制配置。
 
----
+**从旧版升级：先备份 SQLite 和配置，再切换。** 空/示例 JWT 不再允许；旧令牌不可用，用户需要重新登录。现有账户和已有 VIP 到期时间不会重发或清零。公网、真实支付、数据迁移、恢复和代理限制详见[部署与运维](docs/部署与运维.md)。不要以删除数据库作为常规排错方式。
 
-## 📦 环境要求
+## 配置、接口与验证
 
-| 工具 | 最低版本 | 用途 |
-|------|:--------:|------|
-| Python | 3.10+ | 后端运行 |
-| Node.js | 18+ | 前端构建 |
-| npm | 9+ | 前端依赖管理 |
-| ffmpeg | 任意 | 高清视频音画合并（强烈建议安装） |
+- [配置示例](backend/.env.example)：AI 和支付未配置时不可用；解析下载仍可独立使用。
+- [API 契约](docs/API.md)：含登录、任务与事件、文件 Range、额度、支付回调。
+- [AI 技术说明](docs/AI功能核心技术说明.md)：字幕选择、分片与预算、隐私边界。
+- [部署与运维](docs/部署与运维.md)：容器、出站隔离、Stripe、数据库和告警。
+- [开发与验证](docs/README.md)：离线测试、可重复构建、依赖审计及发布门禁。
 
-> **ffmpeg** 用于合并 YouTube 等平台的视频+音频流。未安装时自动降级为单一格式。
-> - Windows: 从 [ffmpeg.org](https://ffmpeg.org/download.html) 下载，将 `bin` 目录加入 PATH
-> - macOS: `brew install ffmpeg`
-> - Linux: `sudo apt install ffmpeg`
-
----
-
-## 🔧 安装指南
-
-### 后端
-
-```bash
-cd backend
-python -m venv venv
-source venv/Scripts/activate     # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env             # 编辑 .env 填入密钥
-python main.py
-```
-
-### 前端
-
-```bash
-cd frontend
-npm install
-npm run dev                      # 开发模式
-npm run build                    # 生产构建 → dist/
-```
-
----
-
-## ⚙️ 配置
-
-复制 `backend/.env.example` 为 `backend/.env`，填入以下内容：
-
-```env
-# ── AI 服务（必填）───────────────
-DEEPSEEK_API_KEY=sk-your-key     # 从 platform.deepseek.com 获取
-
-# ── JWT 密钥（建议改复杂）─────────
-JWT_SECRET=your-random-secret-32chars+
-
-# ── 支付（可选）──────────────────
-STRIPE_SECRET_KEY=
-STRIPE_WEBHOOK_SECRET=
-STRIPE_PRICE_ID_MONTHLY=
-
-# ── 前端地址 ─────────────────────
-FRONTEND_URL=http://localhost:5173
-```
-
-> 不配置 DeepSeek API Key 时，视频下载功能仍可用，AI 功能不可用。
-
-完整的配置说明和 Stripe 支付设置见 [docs/](docs/)。
-
----
-
-## 📖 使用指南
-
-### 🎬 视频解析下载
-
-```
-① 打开首页 → 粘贴视频链接 → ② 点击「解析」
-③ 在信息面板中选择清晰度 → ④ 点击「下载视频」
-```
-
-**支持的平台：**
-
-| 平台 | 链接示例 |
-|:----:|----------|
-| Bilibili | `https://www.bilibili.com/video/BVxxx` |
-| 抖音 | `https://v.douyin.com/xxx/` |
-| YouTube | `https://www.youtube.com/watch?v=xxx` |
-| Twitter/X | `https://x.com/user/status/xxx` |
-| Instagram | `https://www.instagram.com/p/xxx/` |
-| ... 1800+ 其他 | 几乎所有主流视频平台 |
-
-### 🧠 AI 视频总结
-
-注册登录后，解析视频 → 点击「AI 总结」→ 自动展示四个 Tab：
-
-| Tab | 说明 |
-|:---:|------|
-| **总结摘要** | 结构化的视频概述、内容大纲、核心知识要点（流式显示） |
-| **思维导图** | 可缩放拖拽的交互式 SVG 思维导图（基于 markmap） |
-| **字幕文本** | 提取到的原始字幕，含时间戳 |
-| **AI 问答** | 基于视频内容自由提问，AI 实时回答 |
-
-### 💎 VIP 会员
-
-| 用户类型 | AI 总结次数 |
-|:--------:|:-----------:|
-| 未登录 | 0 次/日 |
-| 免费用户 | **3 次/日** |
-| VIP 会员 | **无限次**（¥9.90/月） |
-
-VIP 通过 Stripe 安全支付，续期自动叠加。
-
----
-
-## 🏗️ 技术栈
-
-| 层 | 技术 | 用途 |
-|:--:|------|------|
-| 前端 | Vue 3 + Vite + TailwindCSS 4 | SPA 框架 |
-| 后端 | Flask | REST API + SSE 流式 |
-| 视频解析 | yt-dlp + 抖音独立模块 | 1800+ 平台 |
-| AI | DeepSeek API (deepseek-chat) | 总结 / 导图 / 问答 |
-| ASR 回退 | OpenAI Whisper API | 语音转文字（需配置） |
-| 支付 | Stripe | 会员订阅 |
-| 认证 | JWT + bcrypt | 用户鉴权 |
-| 数据库 | SQLite | 用户 / 订单存储 |
-
----
-
-## 🛟 常见问题
-
-<details>
-<summary><b>视频解析失败？</b></summary>
-
-- **"无法解析该链接"** → `pip install --upgrade yt-dlp`
-- **下载有画无声** → 安装 ffmpeg
-- **抖音解析失败** → 确认分享的是短链接，稍后重试
-</details>
-
-<details>
-<summary><b>AI 总结用不了？</b></summary>
-
-- **"没有可用的字幕"** → 该视频没有字幕轨道，不支持 AI 总结
-- **"今日次数已用完"** → 免费用户每日 3 次，开通 VIP 无限用
-- **"请先登录"** → 注册/登录后使用
-- **无响应** → 检查 `.env` 中的 `DEEPSEEK_API_KEY`
-</details>
-
-<details>
-<summary><b>数据库相关？</b></summary>
-
-```bash
-# 重置数据库（删除所有用户和订单数据）
-rm -f backend/data/app.db     # 重启后端后自动重建
-
-# 查看数据
-sqlite3 backend/data/app.db "SELECT * FROM users;"
-sqlite3 backend/data/app.db "SELECT * FROM orders;"
-```
-</details>
-
-<details>
-<summary><b>更多帮助</b></summary>
-
-访问 [docs/](docs/) 查看完整 API 文档、部署指南和架构说明。
-</details>
-
----
-
-## 🤝 贡献
-
-欢迎提交 Issue 和 PR。开发指南见 [docs/](docs/)。
-
-## 📄 License
-
-[MIT](LICENSE)
-
----
-
-<p align="center">
-  <sub>Built with Vue 3 + Flask + yt-dlp + DeepSeek + Stripe</sub>
-</p>
+请仅使用有权下载和处理的媒体；部署方应根据当地法规、公网容量和平台授权调整开放范围。

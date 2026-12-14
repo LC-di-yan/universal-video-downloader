@@ -1,164 +1,237 @@
-import os
-import re
+"""Flask application factory; importing this module does not open sockets or databases."""
+
 import atexit
+import logging
+import os
+import secrets
+import sqlite3
+import threading
+from pathlib import Path
+from types import SimpleNamespace
 
-from dotenv import load_dotenv
-load_dotenv()
-
-import httpx
-from flask import Flask, jsonify, request, send_file, Response
+import click
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+from api_auth import bp as auth_bp
+from api_common import ApiError
+from api_jobs import bp as jobs_bp
+from api_payment import WEBHOOK_LIMIT
+from api_payment import bp as payment_bp
+from api_summarize import bp as summarize_bp
+from api_video import bp as video_bp
+from artifacts import Artifacts
+from asr import ASR
+from config import Settings
+from database import Database
+from douyin import DouyinParser
 from downloader import VideoDownloader
-from douyin import DouyinParser, is_douyin_url
-from database import init_db
-from auth import ApiError
+from egress import EgressProxy, Fetch
+from jobs import Jobs
+from llm import LLM
+from media.platforms import Media
+from media.thumbnail import Thumbnails
+from payments import Orders, _string_id
+from quota import Quota
+from stripe_gateway import StripeGateway
+from summarizer import VideoSummarizer
 
-# 全局单例
-downloader = VideoDownloader()
-douyin_parser = DouyinParser(download_dir=downloader.DOWNLOAD_DIR)
-
-# 启动时初始化数据库，进程退出时清理下载文件
-init_db()
+logger = logging.getLogger(__name__)
 
 
-def _cleanup_downloads():
-    download_dir = downloader.DOWNLOAD_DIR
-    if os.path.exists(download_dir):
-        for f in os.listdir(download_dir):
+def _services(settings):
+    db = Database(settings.db_path)
+    db.migrate()
+    artifacts = Artifacts(settings)
+    artifacts.sweep()
+    guard = None
+    proxy = settings.egress_proxy
+    if proxy is None:
+        guard = EgressProxy(("127.0.0.1", 0), max_seconds=settings.job_seconds + 30)
+        threading.Thread(target=guard.serve_forever, name="egress-guard", daemon=True).start()
+        proxy = f"http://127.0.0.1:{guard.server_address[1]}"
+    fetch = Fetch(proxy)
+    jobs = Jobs(settings)
+    quota = Quota(db, settings)
+    thumbs = Thumbnails(fetch, settings.artifact_seconds)
+    media = Media(settings, artifacts, VideoDownloader(settings, artifacts, proxy),
+                  DouyinParser(settings, fetch, artifacts), thumbs)
+    from transcripts import SubtitleExtractor
+    asr = ASR(settings, media, artifacts, quota, proxy)
+    summary = VideoSummarizer(settings, SubtitleExtractor(media, fetch, artifacts), asr, LLM(settings, proxy), quota)
+    stop = threading.Event()
+
+    def maintenance():
+        while not stop.wait(30):
+            for resource in (jobs, artifacts, thumbs, summary, quota):
+                try:
+                    resource.sweep()
+                except Exception as exc:
+                    logger.warning("资源回收暂未完成 type=%s", type(exc).__name__)
+    worker = threading.Thread(target=maintenance, name="maintenance", daemon=True)
+    worker.start()
+
+    def close():
+        if stop.is_set():
+            return
+        stop.set()
+        worker.join(timeout=6)
+        jobs.close()
+        if guard:
+            guard.shutdown()
+            guard.server_close()
+    atexit.register(close)
+
+    return SimpleNamespace(settings=settings, db=db, jobs=jobs, artifacts=artifacts, thumbnails=thumbs, quota=quota,
+                           media=media, asr=asr, summary=summary, orders=Orders(db, settings.stripe_live),
+                           stripe=StripeGateway(settings) if settings.stripe_key else None, close=close)
+
+
+def create_app(settings=None):
+    settings = settings or Settings.from_env()
+    svc = _services(settings)
+    app = Flask(__name__, static_folder=None)
+    app.config.update(MAX_CONTENT_LENGTH=WEBHOOK_LIMIT, USE_X_SENDFILE=False)
+    app.extensions["services"] = svc
+    if settings.proxy_hops:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=settings.proxy_hops)
+    if settings.cors_origins:
+        CORS(app, resources={r"/api/.*": {"origins": list(settings.cors_origins)}}, supports_credentials=False,
+             allow_headers=["Content-Type", "Authorization", "Idempotency-Key", "X-CSRF-Token", "Last-Event-ID"],
+             expose_headers=["Content-Disposition", "X-Request-ID", "Retry-After"], max_age=300)
+    for blueprint in (auth_bp, payment_bp, summarize_bp, video_bp, jobs_bp):
+        app.register_blueprint(blueprint)
+
+    @app.before_request
+    def request_context():
+        g.request_id = secrets.token_hex(12)
+        if request.endpoint != "payment.stripe_webhook":
+            request.max_content_length = settings.max_upload_bytes
+
+    @app.after_request
+    def security_headers(res):
+        res.headers["X-Request-ID"] = g.get("request_id", "")
+        res.headers["X-Content-Type-Options"] = "nosniff"
+        res.headers["Referrer-Policy"] = "no-referrer"
+        res.headers.setdefault("Cache-Control", "no-store")
+        # The SPA is hosted separately; responses from the API are not documents.
+        res.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
+        return res
+
+    @app.errorhandler(ApiError)
+    def api_error(err):
+        res = jsonify(err.data() | {"request_id": g.get("request_id", "")})
+        res.status_code = err.status
+        if err.retry_after:
+            res.headers["Retry-After"] = str(err.retry_after)
+        return res
+
+    @app.errorhandler(HTTPException)
+    def http_error(err):
+        messages = {404: "接口不存在", 405: "请求方法不受支持", 413: "请求体超过大小限制",
+                    416: "文件读取范围无效", 415: "请求格式不受支持"}
+        code = int(err.code or 500)
+        res = api_error(ApiError(code, f"HTTP_{code}", messages.get(code, "请求未能完成")))
+        for name, value in err.get_headers():
+            if name.lower() in {"allow", "content-range"}:
+                res.headers[name] = value
+        return res
+
+    @app.errorhandler(Exception)
+    def unexpected(err):
+        logger.error("API 异常 request_id=%s endpoint=%s exception=%s",
+                     g.get("request_id"), request.endpoint, type(err).__name__)
+        if isinstance(err, sqlite3.OperationalError):
+            if "locked" in str(err).lower() or "busy" in str(err).lower():
+                return api_error(ApiError(503, "DB_BUSY", "服务繁忙，请稍后重试", retry_after=2))
+            if "full" in str(err).lower():
+                return api_error(ApiError(507, "STORAGE_FULL", "持久存储空间不足"))
+        return api_error(ApiError(500, "INTERNAL", "服务内部错误，请稍后再试"))
+
+    @app.get("/api/health")
+    def health():
+        return jsonify(status="ok")
+
+    @app.get("/api/ready")
+    def ready():
+        svc.artifacts.check_free()
+        if not svc.db.ready():
+            raise ApiError(503, "SCHEMA_NOT_READY", "数据库未就绪")
+        return jsonify(status="ready", ffmpeg=bool(settings.ffmpeg), asr=svc.asr.available)
+
+    @app.cli.command("db-backup")
+    @click.argument("destination", type=click.Path(path_type=Path))
+    def backup(destination):
+        svc.db.backup(destination)
+        click.echo("备份已生成并通过 SQLite 快速完整性校验。")
+
+    @app.cli.command("payments-reconcile")
+    @click.option("--apply", is_flag=True, help="处理已绑定 Session；不加选项时只列出待核对数量。")
+    @click.option("--allow-live", is_flag=True, help="确认允许访问 Stripe 生产环境。")
+    @click.option("--after", type=click.IntRange(min=0), default=0, show_default=True)
+    @click.option("--limit", type=click.IntRange(1, 100), default=30, show_default=True)
+    @click.option("--session", "session_id", help="用从 Stripe 后台核实的会话标识补绑订单。")
+    def reconcile(apply, allow_live, after, limit, session_id):
+        rows = svc.orders.pending(after=after, limit=limit)
+        with svc.db.connection() as conn:
+            review = conn.execute("SELECT count(*) FROM stripe_events WHERE verdict IN ('review','retry')").fetchone()[0]
+            unbound = conn.execute("SELECT count(*) FROM orders WHERE stripe_session_id IS NULL AND status IN ('creating','pending')").fetchone()[0]
+        click.echo(f"本批已绑定待核对：{len(rows)}；未绑定：{unbound}；需人工核对的事件：{review}")
+        if not apply:
+            return
+        if not svc.stripe or (svc.settings.stripe_live and not allow_live):
+            raise click.ClickException("支付未启用，或未确认允许核对生产账单")
+        if session_id is not None:
+            if not _string_id(session_id, "cs_"):
+                raise click.ClickException("支付会话标识无效")
             try:
-                os.remove(os.path.join(download_dir, f))
-            except OSError:
-                pass
+                session = svc.stripe.retrieve(session_id)
+                event_type = "checkout.session.expired" if session.status == "expired" else "checkout.session.completed"
+                verdict = svc.orders.handle(
+                    svc.stripe.reconciliation_id(session), event_type, session.to_dict(), session.livemode
+                )
+            except Exception as exc:
+                raise click.ClickException(f"核对失败 ({type(exc).__name__})") from None
+            click.echo(f"核对结果：{verdict}")
+            return
+        failed = 0
+        for row in rows:
+            try:
+                session = svc.stripe.retrieve(row["stripe_session_id"])
+                event_type = "checkout.session.expired" if session.status == "expired" else "checkout.session.completed"
+                verdict = svc.orders.handle(
+                    svc.stripe.reconciliation_id(session), event_type, session.to_dict(), session.livemode
+                )
+                click.echo(f"{row['order_no']}: {verdict}")
+            except Exception as exc:
+                failed += 1
+                click.echo(f"{row['order_no']}: 核对失败 ({type(exc).__name__})", err=True)
+        if rows:
+            click.echo(f"下一批使用 --after {rows[-1]['id']}")
+        if failed:
+            raise click.ClickException("部分订单无法核对，请调查并重试")
+    return app
 
 
-atexit.register(_cleanup_downloads)
+def serve():
+    from waitress import serve as serve_wsgi
 
-app = Flask(__name__)
-CORS(app, supports_credentials=True)
-
-
-@app.errorhandler(ApiError)
-def handle_api_error(err: ApiError):
-    """统一业务错误响应，输出与前端约定的 {"detail": ...} 结构"""
-    return jsonify({"detail": err.detail}), err.status_code
-
-
-def _extract_url(text: str) -> str:
-    """从输入文本中提取第一个有效 URL（兼容用户粘贴分享文本）"""
-    match = re.search(r"https?://[^\s）\)\"\'＞，。、；：！？》>\]]+", text or "")
-    return match.group(0) if match else (text or "").strip()
-
-
-def _json_body() -> dict:
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
-# ── 健康检查 ──────────────────────────────────────────────
-
-@app.get("/api/health")
-def health():
-    return jsonify({"status": "ok"})
-
-
-# ── 解析视频信息 ──────────────────────────────────────────
-
-@app.post("/api/parse")
-def parse_video():
-    """解析视频信息（自动识别抖音/其他平台）"""
+    settings = Settings.from_env()
+    threads = int(os.getenv("APP_THREADS", "20"))
+    if not settings.streams + 4 <= threads <= 128:
+        raise ValueError("APP_THREADS 必须比 SSE_CONNECTIONS 至少多 4，且不得超过 128")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    app = create_app(settings)
     try:
-        url = _extract_url(_json_body().get("url"))
-        if is_douyin_url(url):
-            result = douyin_parser.parse(url)
-        else:
-            result = downloader.parse_video(url)
-        return jsonify({"success": True, "data": result})
-    except ApiError:
-        raise
-    except Exception as e:
-        raise ApiError(400, {"success": False, "error": f"解析失败: {str(e)}"})
+        serve_wsgi(app, host=os.getenv("APP_HOST", "127.0.0.1"), port=int(os.getenv("APP_PORT", "8000")),
+                   threads=threads, channel_timeout=60, max_request_body_size=WEBHOOK_LIMIT,
+                   max_request_header_size=16384,
+                   clear_untrusted_proxy_headers=not settings.proxy_hops)
+    finally:
+        app.extensions["services"].close()
 
-
-# ── 服务端下载视频 ────────────────────────────────────────
-
-@app.post("/api/download")
-def download_video():
-    """服务端下载视频后提供文件下载（自动识别抖音/其他平台）"""
-    try:
-        body = _json_body()
-        url = _extract_url(body.get("url"))
-        format_id = body.get("format_id") or "bestvideo+bestaudio/best"
-        if is_douyin_url(url):
-            result = douyin_parser.download(url)
-        else:
-            result = downloader.download_video(url, format_id)
-        filepath = result["filepath"]
-        if not os.path.exists(filepath):
-            raise ApiError(500, "下载的文件不存在")
-
-        return send_file(
-            filepath,
-            as_attachment=True,
-            download_name=result["filename"],
-            mimetype="application/octet-stream",
-        )
-    except ApiError:
-        raise
-    except Exception as e:
-        raise ApiError(400, {"success": False, "error": f"下载失败: {str(e)}"})
-
-
-# ── 获取视频直链 ──────────────────────────────────────────
-
-@app.post("/api/direct-url")
-def get_direct_url():
-    """获取视频直链"""
-    try:
-        body = _json_body()
-        url = _extract_url(body.get("url"))
-        format_id = body.get("format_id") or "bestvideo+bestaudio/best"
-        result = downloader.get_direct_url(url, format_id)
-        return jsonify({"success": True, "data": result})
-    except ApiError:
-        raise
-    except Exception as e:
-        raise ApiError(400, {"success": False, "error": f"获取直链失败: {str(e)}"})
-
-
-# ── 缩略图代理 ──────────────────────────────────────────
-
-@app.get("/api/proxy/thumbnail")
-def proxy_thumbnail():
-    """代理获取视频缩略图，绕过防盗链"""
-    url = request.args.get("url", "")
-    try:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Referer": url,
-        }
-        with httpx.Client(timeout=15, follow_redirects=True) as client:
-            resp = client.get(url, headers=headers)
-            resp.raise_for_status()
-            content_type = resp.headers.get("content-type", "image/jpeg")
-            return Response(
-                resp.content,
-                mimetype=content_type,
-                headers={"Cache-Control": "public, max-age=86400"},
-            )
-    except ApiError:
-        raise
-    except Exception:
-        raise ApiError(502, "缩略图加载失败")
-
-
-# 挂载功能模块
-from api_auth import bp as auth_bp  # noqa: E402
-from api_summarize import bp as summarize_bp  # noqa: E402
-from api_payment import bp as payment_bp  # noqa: E402
-app.register_blueprint(auth_bp)
-app.register_blueprint(summarize_bp)
-app.register_blueprint(payment_bp)
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8000, threaded=True)
+    serve()

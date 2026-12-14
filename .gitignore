@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+/.planning/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.coverage

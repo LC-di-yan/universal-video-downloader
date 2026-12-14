@@ -5,8 +5,8 @@
         <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100/50 text-blue-600 text-xs font-medium mb-4">
           Platforms
         </span>
-        <h2 class="text-3xl sm:text-4xl font-bold text-gray-900 mb-3">支持的海量平台</h2>
-        <p class="text-gray-500">基于 yt-dlp 核心引擎，覆盖全球主流视频平台</p>
+        <h2 class="text-3xl sm:text-4xl font-bold text-gray-900 mb-3">可配置的媒体平台</h2>
+        <p class="text-gray-500">仅处理部署允许的公开媒体，不支持绕过访问限制</p>
       </div>
 
       <div class="flex flex-wrap justify-center gap-3">
@@ -29,39 +29,20 @@
 
       <p class="text-sm text-gray-400 mt-8 flex items-center justify-center gap-2">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        ...以及 1800+ 其他平台
+        实际支持范围以此部署配置和平台可用性为准
       </p>
     </div>
   </section>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref } from 'vue'
+import { useSectionAnimation } from '../composables/useSectionAnimation.js'
 
 const platforms = [
-  'YouTube', 'Bilibili', '抖音', 'Twitter/X', 'Instagram',
-  'Facebook', 'TikTok', 'Vimeo', 'Twitch', 'SoundCloud',
-  'Reddit', 'Pinterest', 'DailyMotion', 'LinkedIn',
+  'YouTube', 'Bilibili', '抖音', 'Vimeo',
 ]
 
 const hoveredPlatform = ref(null)
-const visible = ref(false)
-const sectionRef = ref(null)
-let observer = null
-
-onMounted(() => {
-  if (!sectionRef.value) return
-  observer = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting) {
-        visible.value = true
-        observer?.disconnect()
-      }
-    },
-    { threshold: 0.1 }
-  )
-  observer.observe(sectionRef.value)
-})
-
-onUnmounted(() => observer?.disconnect())
+const { sectionRef, visible } = useSectionAnimation()
 </script>

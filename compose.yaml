@@ -1,0 +1,115 @@
+services:
+  backend:
+    image: viddownai-backend:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        FFMPEG_DEB_VERSION: ${FFMPEG_DEB_VERSION:-}
+        DEBIAN_PACKAGES_URL: ${DEBIAN_PACKAGES_URL:-https://deb.debian.org/debian}
+        DEBIAN_SECURITY_URL: ${DEBIAN_SECURITY_URL:-https://deb.debian.org/debian-security}
+    init: true
+    depends_on:
+      egress:
+        condition: service_healthy
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?请先设置 JWT_SECRET}
+      APP_ENV: ${APP_ENV:-development}
+      APP_HOST: 0.0.0.0
+      FRONTEND_URL: ${FRONTEND_URL:-http://127.0.0.1:${PUBLIC_PORT:-8080}}
+      TRUSTED_PROXY_HOPS: 1
+      DB_PATH: /var/lib/viddown/data/app.db
+      MEDIA_DIR: /var/lib/viddown/media
+      EGRESS_PROXY: http://egress:8888
+      MEDIA_HOSTS: ${MEDIA_HOSTS:-youtube.com,youtu.be,bilibili.com,b23.tv,douyin.com,iesdouyin.com,vimeo.com}
+      MEDIA_WORKERS: ${MEDIA_WORKERS:-2}
+      AI_WORKERS: ${AI_WORKERS:-2}
+      APP_THREADS: ${APP_THREADS:-20}
+      SSE_CONNECTIONS: ${SSE_CONNECTIONS:-8}
+      JOB_QUEUE_SIZE: ${JOB_QUEUE_SIZE:-8}
+      JOB_DEADLINE_SECONDS: ${JOB_DEADLINE_SECONDS:-600}
+      MAX_VIDEO_SECONDS: ${MAX_VIDEO_SECONDS:-7200}
+      MAX_DOWNLOAD_MB: ${MAX_DOWNLOAD_MB:-300}
+      MEDIA_DISK_RESERVE_MB: ${MEDIA_DISK_RESERVE_MB:-256}
+      MAX_MEDIA_CACHE_MB: ${MAX_MEDIA_CACHE_MB:-900}
+      ARTIFACT_TTL_SECONDS: ${ARTIFACT_TTL_SECONDS:-900}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      ASR_ENABLED: ${ASR_ENABLED:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      BUSINESS_TZ: ${BUSINESS_TZ:-UTC}
+      FREE_DAILY_LIMIT: ${FREE_DAILY_LIMIT:-3}
+      AI_DAILY_TOKEN_BUDGET: ${AI_DAILY_TOKEN_BUDGET:-1000000}
+      ASR_DAILY_SECONDS: ${ASR_DAILY_SECONDS:-7200}
+      PAYMENT_ENABLED: ${PAYMENT_ENABLED:-false}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_ID_MONTHLY: ${STRIPE_PRICE_ID_MONTHLY:-}
+    volumes:
+      - database:/var/lib/viddown/data
+      - media:/var/lib/viddown/media
+    networks: [internal]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1500m
+    pids_limit: 96
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 12s
+
+  egress:
+    image: viddownai-backend:local
+    command: ["python", "egress.py"]
+    init: true
+    environment:
+      EGRESS_BIND: 0.0.0.0
+    networks: [internal, outbound]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 72
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8888), timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 4
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports: ["127.0.0.1:${PUBLIC_PORT:-8080}:8080"]
+    networks: [internal, edge]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+networks:
+  internal:
+    internal: true
+  outbound:
+  edge:
+
+volumes:
+  database:
+  media:

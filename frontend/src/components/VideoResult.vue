@@ -3,10 +3,15 @@
     <!-- 缩略图 -->
     <div class="relative aspect-video bg-gray-100 overflow-hidden">
       <img
-        :src="proxyThumbnail(video.thumbnail)"
+        v-if="thumbnail"
+        :src="thumbnail"
         :alt="video.title"
+        decoding="async"
+        referrerpolicy="no-referrer"
         class="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+        @error="imageFailed = true"
       />
+      <div v-else class="flex h-full items-center justify-center text-xs text-slate-500">暂无缩略图</div>
       <div class="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent"></div>
       <span class="absolute bottom-3 right-3 bg-black/60 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-full flex items-center gap-1.5">
         <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -35,6 +40,7 @@
             v-for="fmt in video.formats"
             :key="fmt.format_id"
             @click="selectFormat(fmt)"
+            :aria-pressed="selectedFormat?.format_id === fmt.format_id"
             :class="[
               'px-3 py-2.5 text-sm rounded-xl border transition-all duration-200 text-left relative overflow-hidden',
               selectedFormat?.format_id === fmt.format_id
@@ -47,6 +53,8 @@
           </button>
         </div>
       </div>
+
+      <p v-if="!video.formats?.length" class="text-sm text-slate-600">没有可用的下载格式。</p>
 
       <!-- 下载按钮 -->
       <button
@@ -68,7 +76,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps({
   video: Object,
@@ -77,18 +85,21 @@ const props = defineProps({
 const emit = defineEmits(['download'])
 
 const selectedFormat = ref(null)
+const imageFailed = ref(false)
+const thumbnail = computed(() => !imageFailed.value && /^\/api\/proxy\/thumbnail\?id=[a-f0-9]{44}$/.test(props.video?.thumbnail || '') ? props.video.thumbnail : '')
+
+watch(() => props.video, video => {
+  selectedFormat.value = video?.formats?.[0] || null
+  imageFailed.value = false
+}, { immediate: true })
 
 function selectFormat(fmt) {
   selectedFormat.value = fmt
 }
 
 function handleDownload() {
-  if (!selectedFormat.value) return
+  if (!selectedFormat.value || props.downloading) return
   emit('download', selectedFormat.value.format_id)
 }
 
-function proxyThumbnail(url) {
-  if (!url) return ''
-  return '/api/proxy/thumbnail?url=' + encodeURIComponent(url)
-}
 </script>

@@ -1,157 +1,108 @@
-import os
-import uuid
-from datetime import datetime, timezone
-
 import stripe
-from flask import Blueprint, jsonify, request, Response
+from flask import Blueprint, jsonify, request
 
-from auth import ApiError, require_auth
-from database import (
-    create_order, update_order_stripe_session,
-    complete_order, get_user_orders,
-)
+from api_common import ApiError, idempotency_key, json_body, rate_limit, services, text_field
+from auth import require_auth
+from payments import _our_order, _string_id, present
+from stripe_gateway import valid_checkout_url
 
 bp = Blueprint("payment", __name__, url_prefix="/api/payment")
-
-PLANS = {
-    "monthly": {
-        "name": "VidDownAI VIP 月度会员",
-        "amount": 990,
-        "currency": "cny",
-    },
-}
+WEBHOOK_LIMIT = 512 * 1024
 
 
-def _json_body() -> dict:
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
+def gateway():
+    svc = services()
+    if not svc.stripe:
+        raise ApiError(503, "PAYMENT_DISABLED", "支付服务未启用")
+    return svc.stripe
 
-
-def _generate_order_no(user_id: int) -> str:
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    short_uuid = uuid.uuid4().hex[:8]
-    return f"SA{ts}{user_id:04d}{short_uuid}"
-
-
-# ── 创建 Checkout Session ────────────────────────────────
 
 @bp.post("/create-checkout")
 @require_auth
-def create_checkout_session(user: dict):
-    secret_key = os.getenv("STRIPE_SECRET_KEY")
-    price_id = os.getenv("STRIPE_PRICE_ID_MONTHLY")
-    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
-
-    if not secret_key or not price_id:
-        raise ApiError(500, "支付服务未配置")
-
-    plan_type = _json_body().get("plan_type") or "monthly"
-    plan = PLANS.get(plan_type)
-    if not plan:
-        raise ApiError(400, "无效的套餐类型")
-
-    stripe.api_key = secret_key
-
-    # 1. 创建本地订单
-    order_no = _generate_order_no(user["id"])
-    create_order(
-        user_id=user["id"],
-        order_no=order_no,
-        amount=plan["amount"],
-        currency=plan["currency"],
-        plan_type=plan_type,
-    )
-
-    # 2. 创建 Stripe Checkout Session
+def create_checkout_session(user):
+    stripe_api = gateway()
+    rate_limit("checkout", 12, str(user["id"]))
+    body = json_body()
+    if text_field(body, "plan_type", default="monthly", limit=24) != "monthly":
+        raise ApiError(400, "INVALID_PLAN", "无效的套餐类型")
+    key = idempotency_key()
+    if not key:
+        raise ApiError(400, "REQUEST_ID_REQUIRED", "创建订单需要 Idempotency-Key")
+    orders = services().orders
+    order = orders.new(user["id"], key)
+    if order["status"] not in {"creating", "pending"}:
+        return jsonify(success=True, data=present(order) | {"checkout_url": None})
+    if not order["stripe_session_id"] and not orders.may_retry_creation(order):
+        raise ApiError(409, "CHECKOUT_REVIEW", "此订单需要先对账，请勿重复购买")
     try:
-        session = stripe.checkout.Session.create(
-            payment_method_types=["card"],
-            line_items=[{"price": price_id, "quantity": 1}],
-            mode="payment",
-            success_url=f"{frontend_url}?payment=success&order_no={order_no}",
-            cancel_url=f"{frontend_url}?payment=cancel&order_no={order_no}",
-            client_reference_id=str(user["id"]),
-            customer_email=user["email"],
-            metadata={
-                "order_no": order_no,
-                "user_id": str(user["id"]),
-                "plan_type": plan_type,
-            },
-        )
+        checkout = stripe_api.checkout(order, user["email"])
+    except stripe.IdempotencyError:
+        raise ApiError(503, "CHECKOUT_BUSY", "订单正在创建，请用相同请求标识重试", retry_after=2) from None
+    except stripe.InvalidRequestError:
+        orders.creation_failed(order["order_no"])
+        raise ApiError(502, "CHECKOUT_CONFIGURATION", "支付渠道配置异常，请联系管理员") from None
+    except stripe.StripeError:
+        raise ApiError(503, "CHECKOUT_UNAVAILABLE", "支付渠道暂不可用，请用相同请求标识重试") from None
+    orders.bind(order["order_no"], checkout.id)
+    if checkout.payment_status == "paid":
+        # Only the signed webhook or an explicit operator reconciliation fulfills an order.
+        url = None
+    elif checkout.status != "open":
+        url = None
+    elif valid_checkout_url(checkout.url):
+        url = checkout.url
+    else:
+        raise ApiError(502, "CHECKOUT_INVALID", "支付渠道返回了无效的会话地址")
+    return jsonify(success=True, data=orders.find(user["id"], order["order_no"]) | {
+        "checkout_url": url, "session_id": checkout.id,
+    })
 
-        # 3. 保存 Stripe Session ID
-        update_order_stripe_session(order_no, session.id)
-
-        return jsonify({
-            "success": True,
-            "data": {
-                "checkout_url": session.url,
-                "order_no": order_no,
-                "session_id": session.id,
-            },
-        })
-
-    except stripe.StripeError as e:
-        raise ApiError(400, f"创建支付会话失败: {str(e)}")
-
-
-# ── Webhook 回调处理 ──────────────────────────────────────
 
 @bp.post("/webhook")
 def stripe_webhook():
-    """
-    Stripe Webhook 回调处理。
-    幂等性由 complete_order 保证：只有 pending 状态的订单才会被处理。
-    """
-    payload = request.get_data()
-    sig_header = request.headers.get("stripe-signature")
-
-    webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET")
-    if not webhook_secret:
-        return Response(
-            response='{"error": "Webhook secret not configured"}',
-            status=400,
-            mimetype="application/json",
-        )
-
-    stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
-
+    stripe_api = gateway()
+    request.max_content_length = WEBHOOK_LIMIT
+    body = request.get_data(cache=False)
+    signature = request.headers.get("Stripe-Signature", "")
+    if not signature or len(signature) > 4096:
+        raise ApiError(400, "SIGNATURE_REQUIRED", "缺少有效的支付回调签名")
     try:
-        event = stripe.Webhook.construct_event(payload, sig_header, webhook_secret)
-    except ValueError:
-        return Response(
-            response='{"error": "Invalid payload"}',
-            status=400,
-            mimetype="application/json",
-        )
-    except stripe.SignatureVerificationError:
-        return Response(
-            response='{"error": "Invalid signature"}',
-            status=400,
-            mimetype="application/json",
-        )
+        event = stripe_api.verify(body, signature)
+        event_id, event_type, live = event["id"], event["type"], event["livemode"]
+        if event.get("account") or event.get("context"):
+            raise ValueError("connected accounts are not configured")
+        obj = event["data"]["object"]
+        if not _string_id(event_id, "evt_") or not isinstance(event_type, str) or type(live) is not bool:
+            raise ValueError("invalid stripe event")
+        if not callable(getattr(obj, "get", None)):
+            raise ValueError("invalid stripe object")
+    except (stripe.SignatureVerificationError, ValueError, TypeError, KeyError, AttributeError):
+        raise ApiError(400, "INVALID_WEBHOOK", "无效的支付回调") from None
+    verdict = services().orders.handle(event_id, event_type, obj, live)
+    if verdict == "retry":
+        raise ApiError(503, "ORDER_SYNC_PENDING", "订单暂未完成同步，请重试")
+    return jsonify(received=True)
 
-    if event["type"] == "checkout.session.completed":
-        session = event["data"]["object"]
-        if session.get("payment_status") == "paid":
-            payment_intent_id = session.get("payment_intent", "")
-            complete_order(session["id"], payment_intent_id)
-
-    elif event["type"] == "checkout.session.async_payment_succeeded":
-        session = event["data"]["object"]
-        payment_intent_id = session.get("payment_intent", "")
-        complete_order(session["id"], payment_intent_id)
-
-    return jsonify({"received": True})
-
-
-# ── 订单历史 ──────────────────────────────────────────────
 
 @bp.get("/orders")
 @require_auth
-def list_orders(user: dict):
-    orders = get_user_orders(user["id"])
-    return jsonify({
-        "success": True,
-        "data": orders,
-    })
+def list_orders(user):
+    cursor = request.args.get("cursor")
+    try:
+        limit = int(request.args.get("limit", "20"))
+    except ValueError:
+        limit = 0
+    if not 1 <= limit <= 100 or (cursor is not None and not _our_order(cursor)):
+        raise ApiError(400, "INVALID_PAGINATION", "订单分页标识或数量无效")
+    items, next_cursor = services().orders.list(user["id"], cursor, limit)
+    return jsonify(success=True, data=items, next_cursor=next_cursor)
+
+
+@bp.get("/orders/<order_no>")
+@require_auth
+def order_status(order_no, user):
+    if not _our_order(order_no):
+        raise ApiError(404, "ORDER_NOT_FOUND", "订单不存在")
+    res = jsonify(success=True, data=services().orders.find(user["id"], order_no))
+    res.headers["Cache-Control"] = "no-store"
+    return res

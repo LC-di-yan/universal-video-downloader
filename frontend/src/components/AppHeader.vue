@@ -28,6 +28,10 @@
               VIP
             </span>
           </div>
+          <button v-if="canPay && !user.is_vip" type="button" :disabled="payBusy" @click="$emit('open-vip')"
+            class="rounded-lg px-2.5 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:text-gray-400">
+            {{ payBusy ? '正在处理…' : '开通 VIP' }}
+          </button>
           <button @click="$emit('logout')"
             class="text-sm text-gray-400 hover:text-gray-600 transition-colors px-3 py-1.5 rounded-lg hover:bg-gray-100">
             退出
@@ -54,6 +58,8 @@ import { ref, onMounted, onUnmounted } from 'vue'
 
 defineProps({
   user: { type: Object, default: null },
+  canPay: Boolean,
+  payBusy: Boolean,
 })
 defineEmits(['login', 'register', 'logout', 'open-vip'])
 

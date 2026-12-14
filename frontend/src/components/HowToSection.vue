@@ -35,7 +35,7 @@
               'w-10 h-10 rounded-xl flex items-center justify-center mx-auto mb-4',
               step.iconBg
             ]">
-              <component :is="step.icon" class="w-5 h-5" :class="step.iconColor" />
+              <AppIcon :name="step.icon" class="w-5 h-5" :class="step.iconColor" />
             </div>
             <h3 class="font-semibold text-gray-900 mb-2">{{ step.title }}</h3>
             <p class="text-sm text-gray-500 leading-relaxed">{{ step.desc }}</p>
@@ -47,36 +47,15 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useSectionAnimation } from '../composables/useSectionAnimation.js'
 
-import IconSearch from './icons/IconSearch.vue'
-import IconPackage from './icons/IconPackage.vue'
-import IconZap from './icons/IconZap.vue'
 
 const steps = [
-  { icon: IconSearch, title: '粘贴链接', desc: '复制你想下载的视频链接，粘贴到搜索框，点击解析', iconBg: 'bg-blue-50', iconColor: 'text-blue-600' },
-  { icon: IconPackage, title: '解析下载', desc: '一键解析视频信息，选择清晰度，快速下载到本地', iconBg: 'bg-amber-50', iconColor: 'text-amber-600' },
-  { icon: IconZap, title: 'AI 总结', desc: '自动生成视频摘要、思维导图，还可与 AI 对话提问', iconBg: 'bg-emerald-50', iconColor: 'text-emerald-600' },
+  { icon: 'search', title: '粘贴链接', desc: '复制你想下载的视频链接，粘贴到搜索框，点击解析', iconBg: 'bg-blue-50', iconColor: 'text-blue-600' },
+  { icon: 'package', title: '解析下载', desc: '一键解析视频信息，选择清晰度，快速下载到本地', iconBg: 'bg-amber-50', iconColor: 'text-amber-600' },
+  { icon: 'zap', title: 'AI 总结', desc: '登录后开始分析，查看视频摘要并针对字幕提问', iconBg: 'bg-emerald-50', iconColor: 'text-emerald-600' },
 ]
 
-const sectionRef = useSectionAnimation()
-const visible = ref(false)
-let observer = null
-
-onMounted(() => {
-  if (!sectionRef.value) return
-  observer = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting) {
-        visible.value = true
-        observer?.disconnect()
-      }
-    },
-    { threshold: 0.1 }
-  )
-  observer.observe(sectionRef.value)
-})
-
-onUnmounted(() => observer?.disconnect())
+const { sectionRef, visible } = useSectionAnimation()
 </script>

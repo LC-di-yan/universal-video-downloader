@@ -1,0 +1,4 @@
+-c requirements.txt
+-r requirements.in
+pytest>=9,<10
+ruff>=0.13,<1

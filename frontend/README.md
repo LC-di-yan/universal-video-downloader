@@ -1,23 +1,14 @@
-# VidDownAI Frontend
+# 前端开发
 
-Vue 3 + Vite SPA for VidDownAI video downloader & AI summarizer.
+使用 Vue 3、Vite、Tailwind CSS 和 Axios。普通请求共用本地 API 客户端；SSE 用 Fetch、ReadableStream 与同一错误协议处理。摘要组件与导图库按需加载，图标由本地 SVG Sprite 提供。
 
-## Commands
-
-```bash
-npm install        # Install dependencies
-npm run dev        # Dev server → localhost:5173
-npm run build      # Production build → dist/
+```sh
+npm ci
+npm run dev
+npm run lint
+npm test
+npm run build
+npm run test:bundle
 ```
 
-## Stack
-
-- Vue 3 (Composition API, `<script setup>`)
-- TailwindCSS 4
-- Axios (HTTP + SSE streaming)
-- marked (Markdown rendering)
-- markmap (interactive mindmap SVG)
-
-## Proxy
-
-Vite dev server proxies `/api/*` to `http://localhost:8000` (Flask backend).
+开发默认同源代理 `/api/*` 到 `http://127.0.0.1:8000`，可通过 `VIDEO_API_TARGET` 修改。生产运行使用 [部署说明](../docs/部署与运维.md)中的 Nginx，而不是 Vite server。浏览器测试见[开发验证](../docs/README.md)。

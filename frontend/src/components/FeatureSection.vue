@@ -32,7 +32,7 @@
             'w-11 h-11 rounded-xl flex items-center justify-center mb-4 transition-all duration-300 group-hover:scale-110 group-hover:shadow-lg',
             f.iconBg
           ]">
-            <component :is="f.icon" class="w-5 h-5" :class="f.iconColor" />
+            <AppIcon :name="f.icon" class="w-5 h-5" :class="f.iconColor" />
           </div>
 
           <h3 class="font-semibold text-gray-900 mb-1.5 text-sm">{{ f.title }}</h3>
@@ -44,41 +44,18 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useSectionAnimation } from '../composables/useSectionAnimation.js'
 
 // 图标组件
-import IconVideo from './icons/IconVideo.vue'
-import IconZap from './icons/IconZap.vue'
-import IconMapPin from './icons/IconMapPin.vue'
-import IconFileText from './icons/IconFileText.vue'
-import IconHeart from './icons/IconHeart.vue'
 
 const features = [
-  { icon: IconVideo, title: '多平台下载', desc: '支持 YouTube、B站、抖音等 1800+ 平台视频解析下载', iconBg: 'bg-blue-50 group-hover:bg-blue-100', iconColor: 'text-blue-600' },
-  { icon: IconZap, title: 'AI 总结', desc: 'DeepSeek 智能分析视频内容，一键生成深度摘要', iconBg: 'bg-amber-50 group-hover:bg-amber-100', iconColor: 'text-amber-600' },
-  { icon: IconMapPin, title: '思维导图', desc: '自动提取知识结构，生成可视化思维导图', iconBg: 'bg-emerald-50 group-hover:bg-emerald-100', iconColor: 'text-emerald-600' },
-  { icon: IconFileText, title: '字幕导出', desc: 'SRT/VTT/TXT 多格式字幕下载，支持离线语音转写', iconBg: 'bg-purple-50 group-hover:bg-purple-100', iconColor: 'text-purple-600' },
-  { icon: IconHeart, title: '免费试用', desc: '每日 3 次免费 AI 总结额度，开通 VIP 无限使用', iconBg: 'bg-rose-50 group-hover:bg-rose-100', iconColor: 'text-rose-600' },
+  { icon: 'video', title: '多平台下载', desc: '支持配置允许的 YouTube、B 站、抖音等公开媒体', iconBg: 'bg-blue-50 group-hover:bg-blue-100', iconColor: 'text-blue-600' },
+  { icon: 'zap', title: 'AI 总结', desc: 'DeepSeek 智能分析视频内容，一键生成深度摘要', iconBg: 'bg-amber-50 group-hover:bg-amber-100', iconColor: 'text-amber-600' },
+  { icon: 'map', title: '思维导图', desc: '自动提取知识结构，生成可视化思维导图', iconBg: 'bg-emerald-50 group-hover:bg-emerald-100', iconColor: 'text-emerald-600' },
+  { icon: 'file', title: '字幕时间轴', desc: '查看字幕与时间点，可选云端语音转写', iconBg: 'bg-purple-50 group-hover:bg-purple-100', iconColor: 'text-purple-600' },
+  { icon: 'heart', title: '免费试用', desc: '免费用户共享每日 AI 额度，VIP 不设每日次数上限', iconBg: 'bg-rose-50 group-hover:bg-rose-100', iconColor: 'text-rose-600' },
 ]
 
-const sectionRef = useSectionAnimation()
-const visible = ref(false)
-let observer = null
-
-onMounted(() => {
-  if (!sectionRef.value) return
-  observer = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting) {
-        visible.value = true
-        observer?.disconnect()
-      }
-    },
-    { threshold: 0.1 }
-  )
-  observer.observe(sectionRef.value)
-})
-
-onUnmounted(() => observer?.disconnect())
+const { sectionRef, visible } = useSectionAnimation()
 </script>

@@ -64,17 +64,17 @@
             <span class="text-5xl font-bold text-gray-900">¥9.90</span>
             <span class="text-base font-normal text-gray-400 ml-1">/月</span>
           </div>
-          <p class="text-xs text-gray-400 mb-8">开通后所有功能无限使用</p>
+          <p class="text-xs text-gray-500 mb-8">一次购买一个月，不自动扣费；受并发和合理使用限制。</p>
           <ul class="space-y-4 text-sm mb-10">
             <li v-for="item in vipFeatures" :key="item" class="flex items-start gap-3 text-gray-600">
               <svg class="w-5 h-5 text-emerald-500 flex-shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
               {{ item }}
             </li>
           </ul>
-          <button @click="$emit('open-vip')"
+          <button :disabled="!available || busy" @click="$emit('open-vip')"
             class="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-medium text-sm
-                   hover:shadow-lg hover:shadow-blue-500/25 transition-all duration-200 active:scale-[0.98]">
-            开通 VIP
+                   hover:shadow-lg hover:shadow-blue-500/25 transition-all duration-200 active:scale-[0.98] disabled:opacity-50">
+            {{ !available ? '支付尚未启用' : (busy ? '正在处理…' : '开通 VIP') }}
           </button>
         </div>
       </div>
@@ -83,31 +83,15 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref } from 'vue'
+import { useSectionAnimation } from '../composables/useSectionAnimation.js'
 
-defineEmits(['open-vip', 'need-login'])
+const props = defineProps({ available: Boolean, busy: Boolean, limit: { type: Number, default: 3 } })
+defineEmits(['open-vip'])
 
-const freeFeatures = ['多平台视频解析下载', '每日 3 次 AI 总结', '基础画质选项']
-const vipFeatures = ['免费版全部功能', 'AI 总结无限次使用', '思维导图 / AI 问答', '字幕文件导出']
+const freeFeatures = computed(() => ['多平台视频解析下载', '总结与问答每日共 ' + props.limit + ' 次', '基础画质选项'])
+const vipFeatures = ['免费版全部功能', '不设 AI 每日次数限制', '思维导图 / AI 问答', '字幕时间轴']
 
 const selectedPlan = ref('vip')
-const visible = ref(false)
-const sectionRef = ref(null)
-let observer = null
-
-onMounted(() => {
-  if (!sectionRef.value) return
-  observer = new IntersectionObserver(
-    ([entry]) => {
-      if (entry.isIntersecting) {
-        visible.value = true
-        observer?.disconnect()
-      }
-    },
-    { threshold: 0.1 }
-  )
-  observer.observe(sectionRef.value)
-})
-
-onUnmounted(() => observer?.disconnect())
+const { sectionRef, visible } = useSectionAnimation()
 </script>
