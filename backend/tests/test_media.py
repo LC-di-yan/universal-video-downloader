@@ -11,12 +11,14 @@ import pytest
 from PIL import Image
 
 from api_common import ApiError
-from artifacts import Artifacts
+from artifacts import Artifacts, display_filename
 from asr import ASR
+from downloader import DEFAULT_FORMAT
 from egress import open_pinned, public_addr, resolve_public, safe_https
+from media.platforms import choose_format, duration_string
 from media.process import run
 from media.thumbnail import jpeg
-from transcripts import parse_track
+from transcripts import Segment, normalize, parse_track
 
 
 def test_url_validation_uses_host_boundaries_and_https():
@@ -210,3 +212,39 @@ def test_asr_slices_audio_and_keeps_absolute_timestamps(svc, monkeypatch):
 def test_supported_caption_formats_keep_seconds(variant, body):
     item, = parse_track(body, variant)
     assert (item.start, item.end, item.text) == (1.25, 2.0, "test")
+
+
+def test_duration_string_formats_common_and_unknown():
+    assert duration_string(0) == "0:00"
+    assert duration_string(59) == "0:59"
+    assert duration_string(60) == "1:00"
+    assert duration_string(3661) == "1:01:01"
+    assert duration_string("未提供") == "未知"
+
+
+def test_choose_format_rejects_reserved_words_and_invalid_ids():
+    assert choose_format("") == DEFAULT_FORMAT
+    assert choose_format(DEFAULT_FORMAT) == DEFAULT_FORMAT
+    assert choose_format("fixture720") == "fixture720"
+    for reserved in ("best", "worst", "bestaudio", "bestvideo", "all", "audio", "video"):
+        with pytest.raises(ApiError) as exc:
+            choose_format(reserved)
+        assert exc.value.code == "INVALID_FORMAT"
+    for invalid in ("bad format", "a" * 81):
+        with pytest.raises(ApiError) as exc:
+            choose_format(invalid)
+        assert exc.value.code == "INVALID_FORMAT"
+
+
+def test_display_filename_sanitizes_reserved_names_and_illegal_chars():
+    assert display_filename("  ", ".mp4") == "video.mp4"
+    assert display_filename("a/b\\c*d?e", ".mp4") == "a_b_c_d_e.mp4"
+    assert display_filename("CON", ".mp4") == "_CON.mp4"
+    assert display_filename("nul", ".mp3") == "_nul.mp3"
+
+
+def test_normalize_sorts_segments_and_drops_close_duplicates():
+    ordered = [Segment(5.0, 6.0, "靠后"), Segment(1.0, 2.0, "同"),
+               Segment(1.2, 2.0, "同"), Segment(3.0, 4.0, "中间")]
+    out = normalize(ordered)
+    assert [(round(x.start, 2), x.text) for x in out] == [(1.0, "同"), (3.0, "中间"), (5.0, "靠后")]
