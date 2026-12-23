@@ -9,6 +9,7 @@ from dateutil.relativedelta import relativedelta
 
 from database import parse_time
 from main import create_app
+from payments import _our_order, _string_id
 
 
 def session(order, label):
@@ -68,6 +69,17 @@ def test_mismatched_payment_is_reviewed_and_full_refund_is_applied_once(svc, acc
     assert not svc.db.get_user(user["id"])["is_vip"]
     with svc.db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM entitlement_adjustments").fetchone()[0] == 1
+
+
+def test_order_and_session_id_validators_reject_malformed_values():
+    assert _our_order("SA12345678901234567890")
+    assert _our_order("sa12345678901234567890")
+    assert not _our_order("SA123")
+    assert not _our_order("SAg12345678901234567890")
+    assert _string_id("cs_test_123", "cs_")
+    assert not _string_id("cs_", "cs_")
+    assert not _string_id("CS_test", "cs_")
+    assert _string_id("pi_abc", "pi_")
 
 
 def test_webhook_verifies_raw_body_and_order_visibility(payment_settings):
