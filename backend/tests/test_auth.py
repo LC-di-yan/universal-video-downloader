@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from config import Settings
+from config import Settings, _origin
 from main import create_app
 
 
@@ -11,6 +11,20 @@ def test_rejects_missing_or_placeholder_secret():
         Settings("")
     with pytest.raises(ValueError, match="JWT_SECRET"):
         Settings("a-random-placeholder-used-only-in-testing")
+
+
+def test_origin_validates_local_and_public_sources():
+    assert _origin("https://app.example.com") == "https://app.example.com"
+    assert _origin("http://localhost:5173", local_http=True) == "http://localhost:5173"
+    assert _origin("http://127.0.0.1:5173", local_http=True) == "http://127.0.0.1:5173"
+    for value, local in (
+        ("http://app.example.com", False),
+        ("https://app.example.com/path", False),
+        ("https://user@app.example.com", False),
+        ("https://app.example.com?q=1", False),
+    ):
+        with pytest.raises(ValueError):
+            _origin(value, local_http=local)
 
 
 def test_invalid_signup_returns_json_before_work(client):
