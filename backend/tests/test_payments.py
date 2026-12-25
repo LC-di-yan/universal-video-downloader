@@ -3,13 +3,15 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from types import SimpleNamespace
 
 from dateutil.relativedelta import relativedelta
 
-from database import parse_time
+from database import parse_time, utcnow
 from main import create_app
-from payments import _our_order, _string_id
+from payments import Orders, _our_order, _string_id
+from stripe_gateway import valid_checkout_url
 
 
 def session(order, label):
@@ -69,6 +71,21 @@ def test_mismatched_payment_is_reviewed_and_full_refund_is_applied_once(svc, acc
     assert not svc.db.get_user(user["id"])["is_vip"]
     with svc.db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM entitlement_adjustments").fetchone()[0] == 1
+
+
+def test_checkout_url_is_restricted_to_trusted_stripe_host():
+    assert valid_checkout_url("https://checkout.stripe.com/c/pay/cs_test_a")
+    assert valid_checkout_url("https://checkout.stripe.com/pay/cs_test_a")
+    for bad in ("http://checkout.stripe.com/c/pay/a", "https://checkout.stripe.com.evil.com/c/pay/a",
+                "https://user@checkout.stripe.com/c/pay/a", "https://checkout.stripe.com/secret"):
+        assert not valid_checkout_url(bad)
+
+
+def test_order_retry_window_is_twenty_hours():
+    fresh = {"created_at": (utcnow() - timedelta(hours=1)).isoformat()}
+    stale = {"created_at": (utcnow() - timedelta(hours=21)).isoformat()}
+    assert Orders.may_retry_creation(fresh)
+    assert not Orders.may_retry_creation(stale)
 
 
 def test_order_and_session_id_validators_reject_malformed_values():
