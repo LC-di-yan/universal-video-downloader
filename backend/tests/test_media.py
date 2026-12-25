@@ -13,12 +13,13 @@ from PIL import Image
 from api_common import ApiError
 from artifacts import Artifacts, display_filename
 from asr import ASR
+from douyin import _parse_video_id, is_douyin_url
 from downloader import DEFAULT_FORMAT
 from egress import open_pinned, public_addr, resolve_public, safe_https
 from media.platforms import choose_format, duration_string
 from media.process import run
 from media.thumbnail import jpeg
-from transcripts import Segment, normalize, parse_track
+from transcripts import Segment, _seconds, normalize, parse_track
 
 
 def test_url_validation_uses_host_boundaries_and_https():
@@ -248,3 +249,26 @@ def test_normalize_sorts_segments_and_drops_close_duplicates():
                Segment(1.2, 2.0, "同"), Segment(3.0, 4.0, "中间")]
     out = normalize(ordered)
     assert [(round(x.start, 2), x.text) for x in out] == [(1.0, "同"), (3.0, "中间"), (5.0, "靠后")]
+
+
+def test_douyin_video_id_extracted_from_path_or_query():
+    assert _parse_video_id("https://www.douyin.com/video/7456123456789012345") == "7456123456789012345"
+    assert _parse_video_id("https://www.iesdouyin.com/share/video/7456123456789012345/") == "7456123456789012345"
+    assert _parse_video_id("https://www.douyin.com/?modal_id=7456123456789012345") == "7456123456789012345"
+    # 路径中的编号优先于查询参数
+    assert _parse_video_id("https://www.iesdouyin.com/share/video/7456111111111111111/?modal_id=7456222222222222222") == "7456111111111111111"
+    assert _parse_video_id("https://www.douyin.com/video/123") is None
+    assert _parse_video_id("https://www.douyin.com/?aweme_id=not-a-number") is None
+
+
+def test_douyin_url_matches_only_boundary_hosts():
+    assert is_douyin_url("https://www.douyin.com/video/1")
+    assert is_douyin_url("https://iesdouyin.com/")
+    assert not is_douyin_url("https://douyin.com.evil.com/")
+    assert not is_douyin_url("https://notdouyin.com/")
+
+
+def test_caption_timestamp_parser_normalizes_colon_and_comma():
+    assert _seconds("00:01,250") == pytest.approx(1.25)
+    assert _seconds("01:02:03.500") == pytest.approx(3723.5)
+    assert _seconds("1:02") == pytest.approx(62.0)
