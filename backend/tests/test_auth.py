@@ -2,7 +2,9 @@ from dataclasses import replace
 
 import pytest
 
-from config import Settings, _origin
+from api_common import ApiError
+from auth import normalize_email
+from config import Settings, _internal_proxy, _origin
 from main import create_app
 
 
@@ -75,6 +77,20 @@ def test_account_limit_applies_before_repeated_bcrypt(client):
     res = client.post("/api/auth/login", json=request)
     assert res.status_code == 429
     assert res.headers["Retry-After"] == "300"
+
+
+def test_normalize_email_lowercases_and_rejects_malformed():
+    assert normalize_email("Alice@Example.COM") == "alice@example.com"
+    for bad in ("not-an-email", "a@b", "", "a@b.ca" * 60):
+        with pytest.raises(ApiError):
+            normalize_email(bad)
+
+
+def test_internal_proxy_requires_http_host_and_port():
+    assert _internal_proxy("http://127.0.0.1:8888") == "http://127.0.0.1:8888"
+    for bad in ("https://host:8080", "http://host", "http://user:pass@host:8080", "ftp://host:80"):
+        with pytest.raises(ValueError):
+            _internal_proxy(bad)
 
 
 def test_cors_allowlist_does_not_reflect_other_origins(settings):
