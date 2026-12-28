@@ -29,6 +29,23 @@ def test_url_validation_uses_host_boundaries_and_https():
             safe_https(url, ("youtube.com",))
 
 
+@pytest.mark.parametrize("url", [
+    "youtube.com/watch",                 # 无 HTTPS scheme
+    "https://user:pass@youtube.com/",    # 嵌入用户名/密码
+    "https://youtube.com:8443/",       # 非 443 端口
+    "https://127.0.0.1/watch",          # 回环 IPv4
+    "https://[::1]/watch",              # 回环 IPv6
+])
+def test_safe_https_rejects_non_scheme_credentials_private_and_port_urls(url):
+    with pytest.raises(ApiError) as exc:
+        safe_https(url, ("youtube.com",))
+    assert exc.value.code == "UNSAFE_MEDIA_URL"
+
+
+def test_safe_https_normalizes_443_and_keeps_query_drops_fragment():
+    assert safe_https("https://youtube.com:443/watch?v=1#frag", ("youtube.com",)) == "https://youtube.com/watch?v=1"
+
+
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.3.4.5", "169.254.1.1", "100.64.0.1", "::1", "fd00::5", "::ffff:127.0.0.1"])
 def test_nonpublic_destinations_are_rejected(address):
     assert not public_addr(address)
