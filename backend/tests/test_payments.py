@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 
+import stripe
 from dateutil.relativedelta import relativedelta
 
 from database import parse_time, utcnow
@@ -145,3 +146,54 @@ def test_checkout_reuses_order_and_filters_private_fields(app, client, svc, acco
     order = client.get("/api/payment/orders?limit=1", headers=auth).json["data"][0]
     assert order["order_no"] == seen[0]
     assert "request_key" not in order and "stripe_payment_intent_id" not in order
+
+
+def _latest_order_status(svc, user_id):
+    with svc.db.connection() as conn:
+        row = conn.execute(
+            "SELECT status FROM orders WHERE user_id=? ORDER BY created_at DESC", (user_id,)).fetchone()
+    return row["status"]
+
+
+def test_checkout_configuration_error_terminates_order_instead_of_stalling(app, client, svc, account):
+    user, auth = account
+
+    def broken(order, email):
+        raise stripe.InvalidRequestError("price missing", None)
+
+    svc.stripe = SimpleNamespace(checkout=broken)
+    res = client.post("/api/payment/create-checkout", headers=auth | {"Idempotency-Key": "conf-key-0123456789"},
+                      json={"plan_type": "monthly"})
+    assert res.status_code == 502
+    assert res.json["code"] == "CHECKOUT_CONFIGURATION"
+    # 配置类错误应把订单置为终态 creation_failed，而不是卡在 creating 无法对账。
+    assert _latest_order_status(svc, user["id"]) == "creation_failed"
+
+
+def test_checkout_transient_error_keeps_order_retryable(app, client, svc, account):
+    user, auth = account
+
+    def broken(order, email):
+        raise stripe.APIConnectionError("network down")
+
+    svc.stripe = SimpleNamespace(checkout=broken)
+    res = client.post("/api/payment/create-checkout", headers=auth | {"Idempotency-Key": "net-key-0123456789"},
+                      json={"plan_type": "monthly"})
+    assert res.status_code == 503
+    assert res.json["code"] == "CHECKOUT_UNAVAILABLE"
+    # 网络类临时错误订单保持 creating，允许以相同请求标识重试。
+    assert _latest_order_status(svc, user["id"]) == "creating"
+
+
+def test_checkout_duplicate_creation_is_busy_and_retryable(app, client, svc, account):
+    user, auth = account
+
+    def broken(order, email):
+        raise stripe.IdempotencyError("duplicate in flight")
+
+    svc.stripe = SimpleNamespace(checkout=broken)
+    res = client.post("/api/payment/create-checkout", headers=auth | {"Idempotency-Key": "dup-key-0123456789"},
+                      json={"plan_type": "monthly"})
+    assert res.status_code == 503
+    assert res.json["code"] == "CHECKOUT_BUSY"
+    assert _latest_order_status(svc, user["id"]) == "creating"
