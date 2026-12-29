@@ -28,9 +28,10 @@ class Artifact:
 
 def display_filename(title, suffix):
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", str(title)).strip(". ")[:110] or "video"
-    if re.fullmatch(r"(?i)CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", cleaned.split(".")[0]):
-        cleaned = "_" + cleaned
-    return cleaned + suffix
+    stem = cleaned[:-len(suffix)] if suffix and cleaned.lower().endswith(suffix.lower()) else cleaned
+    if re.fullmatch(r"(?i)CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", stem.split(".")[0]):
+        stem = "_" + stem
+    return stem + suffix
 
 
 class Artifacts:
