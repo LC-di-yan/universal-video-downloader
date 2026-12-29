@@ -1,3 +1,4 @@
+import re
 import socket
 import sys
 import time
@@ -78,6 +79,19 @@ def test_thumbnail_is_reencoded_without_metadata(client, svc, monkeypatch):
         assert converted.size == (800, 444)
     with pytest.raises(ApiError, match="位图"):
         jpeg(b"this is not a bitmap")
+
+
+def test_expired_thumbnail_returns_404_instead_of_dereferencing_none(svc, monkeypatch):
+    addr = "https://thumb.example.org/cover"
+    url = svc.thumbnails.issue(addr)
+    key = re.search(r"id=([0-9a-f]{44})", url).group(1)
+    monkeypatch.setattr(svc.thumbnails.fetch, "read", lambda *args: b"")
+    with svc.thumbnails.lock:
+        expired = time.monotonic() - 1
+        svc.thumbnails.items[key] = (expired, addr, None)
+    with pytest.raises(ApiError) as err:
+        svc.thumbnails.get(key, None)
+    assert err.value.status == 404 and err.value.code == "THUMBNAIL_NOT_FOUND"
 
 
 def test_same_title_workspace_isolation_range_lease_and_cleanup(client, svc, account):
@@ -259,6 +273,10 @@ def test_display_filename_sanitizes_reserved_names_and_illegal_chars():
     assert display_filename("a/b\\c*d?e", ".mp4") == "a_b_c_d_e.mp4"
     assert display_filename("CON", ".mp4") == "_CON.mp4"
     assert display_filename("nul", ".mp3") == "_nul.mp3"
+    # 标题已带相同后缀时，不应保留后缀再追加一份，也不应把后缀误判为保留名。
+    assert display_filename("CON.mp4", ".mp4") == "_CON.mp4"
+    assert display_filename("com1.mp4", ".mp4") == "_com1.mp4"
+    assert display_filename("nul.mp3", ".mp4") == "_nul.mp3.mp4"
 
 
 def test_normalize_sorts_segments_and_drops_close_duplicates():

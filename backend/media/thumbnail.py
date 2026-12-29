@@ -56,7 +56,10 @@ class Thumbnails:
     def get(self, key, ctx):
         with self.lock:
             item = self.items.get(key)
-        if not item or item[0] < time.monotonic():
+            if item and item[0] < time.monotonic():
+                self.items.pop(key, None)
+                item = None
+        if not item:
             raise ApiError(404, "THUMBNAIL_NOT_FOUND", "缩略图已过期")
         if item[2]:
             return item[2]
