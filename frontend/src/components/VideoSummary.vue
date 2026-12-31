@@ -14,7 +14,7 @@
           <label class="text-xs font-medium text-slate-600">
             输出语言
             <select v-model="language" :disabled="status === 'running'" class="rounded-lg border border-slate-200 px-2 py-1.5">
-              <option value="zh">中文</option><option value="en">英语</option><option value="original">原文语言</option>
+              <option value="zh">中文</option><option value="en">英语</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="original">原文语言</option>
             </select>
           </label>
           <button type="button" :disabled="status === 'running'"
