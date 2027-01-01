@@ -20,7 +20,7 @@ from egress import open_pinned, public_addr, resolve_public, safe_https
 from media.platforms import choose_format, duration_string
 from media.process import run
 from media.thumbnail import jpeg
-from transcripts import Segment, _seconds, normalize, parse_track
+from transcripts import MAX_SEGMENTS, Segment, _seconds, normalize, parse_track
 
 
 def test_url_validation_uses_host_boundaries_and_https():
@@ -284,6 +284,14 @@ def test_normalize_sorts_segments_and_drops_close_duplicates():
                Segment(1.2, 2.0, "同"), Segment(3.0, 4.0, "中间")]
     out = normalize(ordered)
     assert [(round(x.start, 2), x.text) for x in out] == [(1.0, "同"), (3.0, "中间"), (5.0, "靠后")]
+
+
+def test_normalize_rejects_one_segment_over_the_total_limit():
+    segs = [Segment(float(i), float(i + 1), "x") for i in range(MAX_SEGMENTS + 1)]
+    with pytest.raises(ApiError) as err:
+        normalize(segs)
+    assert err.value.code == "TRANSCRIPT_TOO_LARGE"
+    assert len(normalize(segs[:MAX_SEGMENTS])) == MAX_SEGMENTS
 
 
 def test_douyin_video_id_extracted_from_path_or_query():
