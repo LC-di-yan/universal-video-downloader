@@ -109,14 +109,13 @@ def normalize(items):
     for item in items:
         if not item:
             continue
-        size += len(item.text.encode("utf-8"))
-        if size > MAX_TEXT_BYTES:
-            raise ApiError(413, "TRANSCRIPT_TOO_LARGE", "字幕超过分析上限，请分析较短的视频")
         if result and result[-1].text == item.text and abs(item.start - result[-1].start) < 0.35:
             continue
-        result.append(item)
-        if len(result) > MAX_SEGMENTS:
+        seg_bytes = len(item.text.encode("utf-8"))
+        if size + seg_bytes > MAX_TEXT_BYTES or len(result) >= MAX_SEGMENTS:
             raise ApiError(413, "TRANSCRIPT_TOO_LARGE", "字幕超过分析上限，请分析较短的视频")
+        size += seg_bytes
+        result.append(item)
     return tuple(sorted(result, key=lambda x: (x.start, x.end)))
 
 

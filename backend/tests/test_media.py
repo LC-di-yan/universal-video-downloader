@@ -20,7 +20,7 @@ from egress import open_pinned, public_addr, resolve_public, safe_https
 from media.platforms import choose_format, duration_string
 from media.process import run
 from media.thumbnail import jpeg
-from transcripts import MAX_SEGMENTS, Segment, _seconds, normalize, parse_track
+from transcripts import MAX_SEGMENTS, MAX_TEXT_BYTES, Segment, _seconds, normalize, parse_track
 
 
 def test_url_validation_uses_host_boundaries_and_https():
@@ -292,6 +292,33 @@ def test_normalize_rejects_one_segment_over_the_total_limit():
         normalize(segs)
     assert err.value.code == "TRANSCRIPT_TOO_LARGE"
     assert len(normalize(segs[:MAX_SEGMENTS])) == MAX_SEGMENTS
+
+
+def test_normalize_allows_close_duplicate_at_segment_limit():
+    segs = [Segment(float(i), float(i + 1), "x") for i in range(MAX_SEGMENTS)]
+    # 第 MAX_SEGMENTS+1 条与末条为相邻重复（时间差 < 0.35s），去重后不超限
+    dup = Segment(segs[-1].start + 0.1, segs[-1].end + 0.1, "x")
+    assert len(normalize(segs + [dup])) == MAX_SEGMENTS
+    # 去重后若再接一条新段，仍须返回 413
+    extra = Segment(segs[-1].start + 1.0, segs[-1].end + 1.0, "x")
+    with pytest.raises(ApiError) as err:
+        normalize(segs + [dup, extra])
+    assert err.value.code == "TRANSCRIPT_TOO_LARGE"
+
+
+def test_normalize_ignores_close_duplicate_for_byte_limit():
+    # 单段上限 MAX_SEGMENT_CHARS=1600 字节，凑足恰好 MAX_TEXT_BYTES 字节
+    chunk = "a" * 1000
+    count = MAX_TEXT_BYTES // len(chunk)
+    assert count * len(chunk) == MAX_TEXT_BYTES
+    segs = [Segment(float(i), float(i + 1), chunk) for i in range(count)]
+    dup = Segment(segs[-1].start + 0.1, segs[-1].end + 0.1, chunk)
+    # 相邻重复段在累加字节数前被丢弃，不应误触发 413
+    assert len(normalize(segs + [dup])) == count
+    # 真正的非重复段超过 MAX_TEXT_BYTES 时仍须返回 413
+    with pytest.raises(ApiError) as err:
+        normalize(segs + [Segment(segs[-1].start + 1.0, segs[-1].end + 1.0, "z")])
+    assert err.value.code == "TRANSCRIPT_TOO_LARGE"
 
 
 def test_douyin_video_id_extracted_from_path_or_query():
